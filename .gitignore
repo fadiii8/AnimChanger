@@ -1,0 +1,7 @@
+build/
+.gradle/
+build_ov/
+out/
+module/system/
+*.iml
+local.properties

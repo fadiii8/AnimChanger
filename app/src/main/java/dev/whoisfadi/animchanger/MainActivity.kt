@@ -3,141 +3,190 @@ package dev.whoisfadi.animchanger
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
-data class RootResult(val granted: Boolean, val output: String)
+private const val PREFIX = "dev.whoisfadi.animstyle."
+
+private val NAMES = linkedMapOf(
+    "hios17" to "HiOS 17",
+    "coloros17" to "ColorOS 17",
+    "coloros15" to "ColorOS 15",
+    "oxygenos16" to "OxygenOS 16",
+    "oneui7" to "One UI 7",
+    "oneui85" to "One UI 8.5",
+    "oneui9" to "One UI 9",
+    "realme6" to "realme UI 6",
+    "realme7" to "realme UI 7",
+    "originos6" to "OriginOS 6"
+)
+
+private data class Ov(val id: String, val enabled: Boolean)
+
+private suspend fun su(cmd: String): Pair<Boolean, String> = withContext(Dispatchers.IO) {
+    try {
+        val p = ProcessBuilder("su", "-c", cmd).redirectErrorStream(true).start()
+        val out = p.inputStream.bufferedReader().readText()
+        Pair(p.waitFor() == 0, out)
+    } catch (e: Exception) {
+        Pair(false, e.message ?: "")
+    }
+}
+
+private fun parse(out: String): List<Ov> {
+    val found = Regex("\\[(.)\\]\\s+" + Regex.escape(PREFIX) + "(\\S+)")
+        .findAll(out)
+        .map { Ov(it.groupValues[2], it.groupValues[1] == "x") }
+        .toList()
+    return NAMES.keys.mapNotNull { k -> found.firstOrNull { it.id == k } }
+}
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { MaterialTheme(colorScheme = darkColorScheme()) { AnimChangerScreen() } }
-    }
-}
-
-private suspend fun runRoot(command: String): RootResult = withContext(Dispatchers.IO) {
-    try {
-        val process = ProcessBuilder("su", "-c", command).redirectErrorStream(true).start()
-        val output = process.inputStream.bufferedReader().readText()
-        val code = process.waitFor()
-        RootResult(code == 0, output.ifBlank { "Command completed (exit $code)." })
-    } catch (e: Exception) {
-        RootResult(false, e.message ?: "Unable to start root shell.")
+        setContent { MaterialTheme(colorScheme = darkColorScheme()) { Screen() } }
     }
 }
 
 @Composable
-fun AnimChangerScreen() {
+private fun Screen() {
     val scope = rememberCoroutineScope()
-    var rootStatus by remember { mutableStateOf("Not checked") }
-    var rootGranted by remember { mutableStateOf(false) }
+    var list by remember { mutableStateOf<List<Ov>>(emptyList()) }
+    var rootOk by remember { mutableStateOf(true) }
+    var loaded by remember { mutableStateOf(false) }
+    var sel by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
-    var message by remember { mutableStateOf("Grant root access to check device compatibility.") }
-    var selected by remember { mutableStateOf("iOS 17-inspired") }
+    var speed by remember { mutableStateOf("1.0") }
 
-    val profiles = listOf(
-        "iOS 16-inspired" to "0.85",
-        "iOS 17-inspired" to "0.75",
-        "iOS 18-inspired" to "0.70",
-        "Pixel Smooth" to "0.80",
-        "Fast & Snappy" to "0.50",
-        "Balanced" to "1.00"
-    )
-
-    suspend fun checkRoot() {
-        busy = true
-        val result = runRoot("id")
-        rootGranted = result.granted && result.output.contains("uid=0")
-        rootStatus = if (rootGranted) "Root access granted" else "Root unavailable / denied"
-        message = if (rootGranted) "Root shell verified. Live animation-scale controls are available." else result.output
-        busy = false
+    suspend fun refresh() {
+        val r = su("cmd overlay list --user 0")
+        rootOk = r.first
+        list = if (r.first) parse(r.second) else emptyList()
+        sel = list.firstOrNull { it.enabled }?.id
+        loaded = true
     }
 
-    suspend fun applyScales(scale: String) {
-        busy = true
-        val script = listOf(
-            "settings put global window_animation_scale $scale",
-            "settings put global transition_animation_scale $scale",
-            "settings put global animator_duration_scale $scale",
-            "settings get global window_animation_scale"
-        ).joinToString("\n")
-        val result = runRoot(script)
-        message = if (result.granted) "Applied scale $scale. This changes animation duration, not the actual OEM animation artwork or curve. Reboot is normally not required." else "Apply failed: ${result.output}"
-        busy = false
-    }
+    LaunchedEffect(Unit) { refresh() }
 
-    suspend fun resetScales() {
-        busy = true
-        val script = listOf(
-            "settings put global window_animation_scale 1.0",
-            "settings put global transition_animation_scale 1.0",
-            "settings put global animator_duration_scale 1.0"
-        ).joinToString("\n")
-        val result = runRoot(script)
-        message = if (result.granted) "Animation scales reset to Android defaults (1.0). OEM-specific animation styles are not modified." else "Reset failed: ${result.output}"
-        busy = false
-    }
+    Column(Modifier.fillMaxSize().systemBarsPadding().padding(20.dp)) {
+        Text("AnimChanger", fontSize = 26.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(16.dp))
 
-    Scaffold { padding ->
-        Column(
-            Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            Text("AnimChanger", style = MaterialTheme.typography.headlineLarge)
-            Text("Root-powered animation controls • @whoisfadi", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Card {
-                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("ROOT ACCESS", style = MaterialTheme.typography.labelLarge)
-                    Text(rootStatus, style = MaterialTheme.typography.titleMedium)
-                    Text("Device: ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}")
-                    Text("Android: ${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT})")
-                    Button(onClick = { scope.launch { checkRoot() } }, enabled = !busy) {
-                        Text("Check / Request Root")
+        if (!loaded) {
+            Text("...", fontSize = 16.sp)
+            Spacer(Modifier.weight(1f))
+        } else if (!rootOk) {
+            Text("Root access required", fontSize = 16.sp)
+            Spacer(Modifier.weight(1f))
+        } else if (list.isEmpty()) {
+            Text("Module not installed", fontSize = 16.sp)
+            Spacer(Modifier.weight(1f))
+        } else {
+            LazyColumn(Modifier.weight(1f)) {
+                items(list, key = { it.id }) { o ->
+                    Row(
+                        Modifier.fillMaxWidth().clickable { sel = o.id }.padding(vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RadioButton(selected = sel == o.id, onClick = { sel = o.id })
+                        Text(NAMES[o.id] ?: o.id, fontSize = 17.sp, modifier = Modifier.weight(1f))
+                        if (o.enabled) Text("Active", color = Color(0xFF5BD68A), fontSize = 13.sp)
                     }
                 }
             }
-            Text("ANIMATION PROFILES", style = MaterialTheme.typography.titleMedium)
-            Text("These presets adjust Android's three global animation-duration scales. They do not install genuine iOS or OEM framework transitions.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            profiles.forEach { (name, scale) ->
-                Card(onClick = { selected = name }) {
-                    Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                        RadioButton(selected == name, onClick = { selected = name })
-                        Column(Modifier.weight(1f)) {
-                            Text(name, style = MaterialTheme.typography.titleSmall)
-                            Text("Duration scale: ${scale}×", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.height(8.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Button(
+                    onClick = {
+                        val s = sel ?: return@Button
+                        scope.launch {
+                            busy = true
+                            val cmds = list.filter { it.id != s }
+                                .map { "cmd overlay disable --user 0 $PREFIX${it.id}" } +
+                                "cmd overlay enable --user 0 $PREFIX$s"
+                            su(cmds.joinToString(" ; "))
+                            refresh()
+                            busy = false
                         }
-                    }
-                }
+                    },
+                    enabled = sel != null && !busy,
+                    modifier = Modifier.weight(1f)
+                ) { Text("Apply") }
+                OutlinedButton(
+                    onClick = {
+                        scope.launch {
+                            busy = true
+                            su(list.joinToString(" ; ") { "cmd overlay disable --user 0 $PREFIX${it.id}" })
+                            refresh()
+                            busy = false
+                        }
+                    },
+                    enabled = !busy,
+                    modifier = Modifier.weight(1f)
+                ) { Text("Default") }
             }
-            Button(
-                onClick = { scope.launch {
-                    if (!rootGranted) message = "Check and grant root first."
-                    else applyScales(profiles.firstOrNull { it.first == selected }?.second ?: "0.75")
-                } },
-                enabled = !busy,
-                modifier = Modifier.fillMaxWidth()
-            ) { Text(if (busy) "Working…" else "Apply selected profile") }
-            OutlinedButton(
-                onClick = { scope.launch { if (!rootGranted) message = "Check and grant root first." else resetScales() } },
-                enabled = !busy,
-                modifier = Modifier.fillMaxWidth()
-            ) { Text("Reset to Android defaults") }
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("STATUS / LOG", style = MaterialTheme.typography.labelLarge)
-                    Text(message)
-                }
-            }
-            Text("Safety: this starter does not modify framework files, overlays, SystemUI, or OEM resources. Back up original values before experimenting.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
+
+        Spacer(Modifier.height(18.dp))
+        Text("Speed", fontSize = 15.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(6.dp))
+        Row(Modifier.fillMaxWidth()) {
+            listOf("0.5", "0.75", "1.0", "1.25").forEach { v ->
+                OutlinedButton(
+                    onClick = {
+                        speed = v
+                        scope.launch {
+                            su(
+                                "settings put global window_animation_scale $v ; " +
+                                    "settings put global transition_animation_scale $v ; " +
+                                    "settings put global animator_duration_scale $v"
+                            )
+                        }
+                    },
+                    modifier = Modifier.weight(1f).padding(horizontal = 2.dp)
+                ) { Text(if (speed == v) "[$v]" else v, fontSize = 13.sp) }
+            }
+        }
+
+        Spacer(Modifier.height(18.dp))
+        Text(
+            "@testicleinspector_011   |   Telegram @idk_base",
+            fontSize = 12.sp,
+            color = Color(0xFF9A9AA3),
+            modifier = Modifier.fillMaxWidth()
+        )
     }
 }

@@ -15,9 +15,17 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: 8.10.2
-      - name: Build debug APK
+      - name: Build app
         run: gradle assembleDebug --no-daemon
+      - name: Build overlays and module
+        run: |
+          python3 overlay/gen_overlays.py
+          bash overlay/build.sh
       - uses: actions/upload-artifact@v4
         with:
           name: AnimChanger-apk
           path: app/build/outputs/apk/debug/*.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AnimChanger-module
+          path: out/AnimChanger-Module.zip
